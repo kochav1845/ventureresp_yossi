@@ -30,6 +30,7 @@ interface CustomerNote {
   id: string;
   note_text: string;
   note_type: string;
+  created_by_user_id: string | null;
   created_by_user_name: string;
   created_by_user_email: string;
   created_at: string;
@@ -155,6 +156,10 @@ export default function CustomerDetailView({ customerId, onBack }: CustomerDetai
   const [newNote, setNewNote] = useState('');
   const [noteType, setNoteType] = useState('general');
   const [savingNote, setSavingNote] = useState(false);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editNoteText, setEditNoteText] = useState('');
+  const [editNoteType, setEditNoteType] = useState('general');
+  const [savingEdit, setSavingEdit] = useState(false);
   const [invoiceCounts, setInvoiceCounts] = useState(() => cd?.invoiceCounts ?? { total: 0, open: 0, paid: 0, balanced: 0 });
   const [invoiceColorCounts, setInvoiceColorCounts] = useState(() => cd?.invoiceColorCounts ?? { red: 0, yellow: 0, green: 0, total: 0 });
   const [sortBy, setSortBy] = useState<string>('date');
@@ -618,6 +623,53 @@ export default function CustomerDetailView({ customerId, onBack }: CustomerDetai
       toast.error('Failed to save note');
     } finally {
       setSavingNote(false);
+    }
+  };
+
+  const startEditNote = (note: CustomerNote) => {
+    setEditingNoteId(note.id);
+    setEditNoteText(note.note_text);
+    setEditNoteType(note.note_type);
+  };
+
+  const cancelEditNote = () => {
+    setEditingNoteId(null);
+    setEditNoteText('');
+  };
+
+  // Only the note's author can edit it (matches the customer_notes UPDATE policy).
+  const handleUpdateNote = async () => {
+    if (!editingNoteId || !editNoteText.trim()) return;
+
+    setSavingEdit(true);
+    try {
+      const { data, error } = await supabase
+        .from('customer_notes')
+        .update({
+          note_text: editNoteText.trim(),
+          note_type: editNoteType,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', editingNoteId)
+        .select('id');
+
+      if (error) throw error;
+      if (!data || data.length === 0) throw new Error('Note not updated');
+
+      await logActivity('customer_note_edited', 'customer', customerId, {
+        customer_name: customer?.customer_name,
+        note_type: editNoteType
+      });
+
+      setCustomerNotes(prev => prev.map(n =>
+        n.id === editingNoteId ? { ...n, note_text: editNoteText.trim(), note_type: editNoteType } : n
+      ));
+      cancelEditNote();
+    } catch (error) {
+      console.error('Error updating note:', error);
+      toast.error('Failed to update note');
+    } finally {
+      setSavingEdit(false);
     }
   };
 
@@ -1680,8 +1732,58 @@ export default function CustomerDetailView({ customerId, onBack }: CustomerDetai
                           {note.note_type.replace(/_/g, ' ')}
                         </span>
                         <span className="text-[11px] text-gray-400 ml-auto">{formatDateUtil(note.created_at)}</span>
+                        {profile && note.created_by_user_id === profile.id && editingNoteId !== note.id && (
+                          <button
+                            onClick={() => startEditNote(note)}
+                            className="p-1 text-gray-400 hover:text-blue-600 rounded transition-colors"
+                            title="Edit note"
+                          >
+                            <PencilLine className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
-                      <p className="text-sm text-gray-700 whitespace-pre-wrap">{note.note_text}</p>
+                      {editingNoteId === note.id ? (
+                        <div className="mt-1 space-y-2">
+                          <textarea
+                            value={editNoteText}
+                            onChange={(e) => setEditNoteText(e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Escape') cancelEditNote(); }}
+                            rows={3}
+                            autoFocus
+                            className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                          />
+                          <div className="flex items-center gap-2">
+                            <select
+                              value={editNoteType}
+                              onChange={(e) => setEditNoteType(e.target.value)}
+                              className="w-36 px-2.5 py-1.5 text-xs border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent bg-white"
+                            >
+                              <option value="general">General</option>
+                              <option value="outreach">Outreach</option>
+                              <option value="payment_discussion">Payment Discussion</option>
+                              <option value="promise_to_pay">Promise to Pay</option>
+                              <option value="dispute">Dispute</option>
+                              <option value="other">Other</option>
+                            </select>
+                            <button
+                              onClick={handleUpdateNote}
+                              disabled={!editNoteText.trim() || savingEdit}
+                              className="px-3 py-1.5 bg-gray-900 text-white text-xs font-medium rounded-lg hover:bg-gray-800 disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed transition-colors"
+                            >
+                              {savingEdit ? '...' : 'Save'}
+                            </button>
+                            <button
+                              onClick={cancelEditNote}
+                              disabled={savingEdit}
+                              className="px-3 py-1.5 text-xs font-medium text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-700 whitespace-pre-wrap">{note.note_text}</p>
+                      )}
                     </div>
                   </div>
                 ))}
