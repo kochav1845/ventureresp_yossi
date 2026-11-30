@@ -144,7 +144,7 @@ export default function GlobalSearchBar() {
         focused
           ? 'ring-2 ring-blue-500 ring-offset-1 shadow-lg'
           : 'shadow-sm hover:shadow-md'
-      } rounded-xl bg-slate-50 border border-slate-200`}>
+      } rounded-xl bg-white border border-slate-300`}>
         <div className="pl-4 pr-2 flex items-center">
           {loading ? (
             <Loader2 className="w-4 h-4 text-blue-500 animate-spin" />
