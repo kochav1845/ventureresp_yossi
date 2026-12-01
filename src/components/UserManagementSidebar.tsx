@@ -2,17 +2,19 @@ import { useState, useEffect } from 'react';
 import {
   Users, Shield, X, Lock, Unlock,
   UserCircle, Activity, ArrowLeft, UserCog, Trash,
-  Settings, Mail, Code, FileText, DollarSign
+  Settings, Mail, Code, FileText, DollarSign, Pencil
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { currentOrgId } from '../lib/manualRecords';
 import { useAuth } from '../contexts/AuthContext';
 import { LOCKABLE_COMPONENTS, COMPONENT_LABELS, LockableComponent } from '../lib/permissions';
 import UserActivityLog from './UserActivityLog';
+import { useOrgNavigation } from '../hooks/useOrgNavigation';
 
 interface User {
   id: string;
   email: string;
+  full_name: string | null;
   role: string;
   assigned_color: string | null;
   can_be_assigned_as_collector: boolean;
@@ -47,6 +49,7 @@ const ALL_COMPONENT_KEYS = Object.values(LOCKABLE_COMPONENTS);
 
 export default function UserManagementSidebar({ onClose, isOpen }: UserManagementSidebarProps) {
   const { profile, impersonateUser } = useAuth();
+  const { navigate } = useOrgNavigation();
   const [users, setUsers] = useState<User[]>([]);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [locks, setLocks] = useState<ComponentLock[]>([]);
@@ -89,7 +92,7 @@ export default function UserManagementSidebar({ onClose, isOpen }: UserManagemen
       const orgId = await currentOrgId();
       const { data, error } = await supabase
         .from('user_profiles')
-        .select('id, email, role, assigned_color, can_be_assigned_as_collector')
+        .select('id, email, full_name, role, assigned_color, can_be_assigned_as_collector')
         .eq('organization_id', orgId)
         .order('email');
 
@@ -378,7 +381,8 @@ export default function UserManagementSidebar({ onClose, isOpen }: UserManagemen
                               style={{ backgroundColor: user.assigned_color || '#e5e7eb' }}
                             />
                             <div className="flex-1">
-                              <p className="font-semibold text-gray-900 text-lg">{user.email}</p>
+                              <p className="font-semibold text-gray-900 text-lg">{user.full_name || user.email}</p>
+                              {user.full_name && <p className="text-sm text-gray-500">{user.email}</p>}
                               <div className="flex items-center gap-2 mt-1">
                                 <Shield className="w-4 h-4 text-gray-500" />
                                 <span className="text-sm font-medium px-3 py-1 rounded-full bg-gray-100 text-gray-800">
@@ -429,7 +433,8 @@ export default function UserManagementSidebar({ onClose, isOpen }: UserManagemen
                     style={{ backgroundColor: selectedUser.assigned_color || '#e5e7eb' }}
                   />
                   <div>
-                    <h2 className="text-2xl font-bold text-gray-900">{selectedUser.email}</h2>
+                    <h2 className="text-2xl font-bold text-gray-900">{selectedUser.full_name || selectedUser.email}</h2>
+                    {selectedUser.full_name && <p className="text-sm text-gray-500">{selectedUser.email}</p>}
                     <p className="text-sm text-gray-600">Configure role and component access</p>
                   </div>
                 </div>
@@ -448,6 +453,16 @@ export default function UserManagementSidebar({ onClose, isOpen }: UserManagemen
                 <div className="flex items-center justify-between mb-4">
                   <h3 className="text-lg font-semibold text-gray-900">User Settings</h3>
                   <div className="flex gap-2">
+                    <button
+                      onClick={() => {
+                        onClose();
+                        navigate(`/users/${selectedUser.id}/edit`);
+                      }}
+                      className="flex items-center gap-2 px-4 py-2 bg-white border-2 border-blue-600 text-blue-600 rounded-lg hover:bg-blue-50 transition-colors"
+                    >
+                      <Pencil className="w-4 h-4" />
+                      Edit Profile
+                    </button>
                     <button
                       onClick={() => handleImpersonate(selectedUser.id)}
                       disabled={impersonating || selectedUser.id === profile?.id}

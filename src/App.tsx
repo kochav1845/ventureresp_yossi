@@ -98,6 +98,7 @@ const AcumaticaPaymentFetch = lazyRetry(() => import('./components/AcumaticaPaym
 const AdminCreateUser = lazyRetry(() => import('./components/AdminCreateUser'));
 const ResendTemporaryPassword = lazyRetry(() => import('./components/ResendTemporaryPassword'));
 const ForceDeleteUser = lazyRetry(() => import('./components/ForceDeleteUser'));
+const EditUserProfile = lazyRetry(() => import('./components/EditUserProfile'));
 const TicketStatusManagement = lazyRetry(() => import('./components/TicketStatusManagement'));
 const InvoiceColorStatusManagement = lazyRetry(() => import('./components/InvoiceColorStatusManagement'));
 const SyncHealthDashboard = lazyRetry(() => import('./components/SyncHealthDashboard'));
@@ -252,6 +253,7 @@ function OrgAppContent() {
           <Route path="collector-monitoring" element={<CollectorHub onBack={() => window.history.back()} />} />
           <Route path="user-approval" element={<RequireAdmin><UserApprovalPanel /></RequireAdmin>} />
           <Route path="create-user" element={<RequireAdmin><AdminCreateUser /></RequireAdmin>} />
+          <Route path="users/:userId/edit" element={<RequireAdmin><EditUserProfile /></RequireAdmin>} />
           <Route path="payment-app-diagnostic" element={<PaymentApplicationDiagnostic />} />
           <Route path="password-reset-tester" element={<RequireAdmin><PasswordResetTester /></RequireAdmin>} />
           <Route path="test-payment-sync" element={<TestPaymentAppAndAttachmentSync />} />
