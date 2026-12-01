@@ -79,8 +79,11 @@ export default function UserActivityAnalytics({ onBack }: UserActivityAnalyticsP
 
         if (logsError) throw logsError;
 
-        const logins = logs?.filter(l => l.action_type === 'login').length || 0;
-        const lastLogin = logs?.find(l => l.action_type === 'login')?.created_at || '';
+        // Each sign-in writes both 'user_login' (log_user_login RPC) and
+        // 'user_signed_in' (SignIn screen); count 'user_login' only so a
+        // sign-in is counted once. Nothing is ever logged as plain 'login'.
+        const logins = logs?.filter(l => l.action_type === 'user_login').length || 0;
+        const lastLogin = logs?.find(l => l.action_type === 'user_login')?.created_at || '';
 
         const actionCounts = new Map<string, number>();
         logs?.forEach(log => {
@@ -101,15 +104,12 @@ export default function UserActivityAnalytics({ onBack }: UserActivityAnalyticsP
         });
       }
 
-      const { count: activeCount } = await supabase
-        .from('user_activity_logs')
-        .select('user_id', { count: 'exact', head: true })
-        .gte('created_at', todayStr);
-
-      const uniqueActiveToday = new Set(
+      // Active today = this organization's users with any activity since midnight.
+      const uniqueActiveToday = userActivityData.length === 0 ? 0 : new Set(
         (await supabase
           .from('user_activity_logs')
           .select('user_id')
+          .in('user_id', userActivityData.map(u => u.user_id))
           .gte('created_at', todayStr)).data?.map(l => l.user_id) || []
       ).size;
 
