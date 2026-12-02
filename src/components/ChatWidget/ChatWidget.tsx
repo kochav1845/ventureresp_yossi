@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
 import {
   MessageSquare,
   X,
@@ -16,6 +16,7 @@ import {
   FileText,
   ArrowUp,
   Check,
+  History,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import ChangeRequestPanel from './ChangeRequestPanel';
@@ -58,6 +59,76 @@ interface ChatMessage {
   actionState?: 'pending' | 'approving' | 'done' | 'discarded';
   actionResult?: string;
   changeRequest?: ChangeRequestRef;
+}
+
+// Each user's conversation is saved to ai_chat_messages (RLS: own rows only),
+// so reopening the assistant -- the next day, or on another computer -- shows
+// what was asked before and the user can scroll up and carry on from there.
+const HISTORY_PAGE = 50;
+
+interface ChatRow {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  payload: Record<string, any> | null;
+  created_at: string;
+}
+
+function toPayload(m: ChatMessage): Record<string, any> | null {
+  const p: Record<string, any> = {};
+  if (m.report) p.report = m.report;
+  if (m.pendingAction) p.pendingAction = m.pendingAction;
+  // 'approving' is a transient UI state; save it as still pending.
+  if (m.actionState) p.actionState = m.actionState === 'approving' ? 'pending' : m.actionState;
+  if (m.actionResult) p.actionResult = m.actionResult;
+  if (m.changeRequest) p.changeRequest = m.changeRequest;
+  return Object.keys(p).length ? p : null;
+}
+
+function fromRow(r: ChatRow): ChatMessage {
+  const p = r.payload || {};
+  return {
+    id: r.id,
+    role: r.role,
+    content: r.content,
+    timestamp: new Date(r.created_at),
+    report: p.report,
+    pendingAction: p.pendingAction,
+    actionState: p.actionState,
+    actionResult: p.actionResult,
+    changeRequest: p.changeRequest,
+  };
+}
+
+function saveMessage(m: ChatMessage) {
+  supabase
+    .from('ai_chat_messages')
+    .upsert({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      payload: toPayload(m),
+      created_at: m.timestamp.toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .then(({ error }) => {
+      // History is a convenience; never let a save failure break the chat.
+      if (error) console.warn('Could not save chat message:', error.message);
+    });
+}
+
+function dayLabel(d: Date): string {
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    ...(d.getFullYear() !== today.getFullYear() ? { year: 'numeric' } : {}),
+  });
 }
 
 const SUGGESTED_QUESTIONS = [
@@ -189,7 +260,63 @@ export default function ChatWidget() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, []);
 
+  // --- Saved history -------------------------------------------------------
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const historyRequested = useRef(false);
+  // Older pages are fetched from before this moment.
+  const historyCursor = useRef<string>(new Date().toISOString());
+  // When older messages are put on top, keep the view where the user was
+  // instead of jumping to the bottom.
+  const prependAnchor = useRef<number | null>(null);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  const loadEarlier = useCallback(async () => {
+    setLoadingHistory(true);
+    try {
+      const { data, error } = await supabase
+        .from('ai_chat_messages')
+        .select('id, role, content, payload, created_at')
+        .lt('created_at', historyCursor.current)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(HISTORY_PAGE);
+      if (error) throw error;
+      const rows = (data || []) as ChatRow[];
+      setHasMoreHistory(rows.length === HISTORY_PAGE);
+      if (rows.length === 0) return;
+      historyCursor.current = rows[rows.length - 1].created_at;
+      const older = rows.reverse().map(fromRow);
+      prependAnchor.current = scrollAreaRef.current?.scrollHeight ?? null;
+      setMessages(prev => {
+        const seen = new Set(prev.map(m => m.id));
+        return [...older.filter(m => !seen.has(m.id)), ...prev];
+      });
+      setShowSuggestions(false);
+    } catch (err: any) {
+      console.warn('Could not load chat history:', err?.message);
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, []);
+
+  // First time the assistant is opened, bring back the recent conversation.
   useEffect(() => {
+    if (!isOpen || historyRequested.current) return;
+    historyRequested.current = true;
+    loadEarlier().then(() => {
+      prependAnchor.current = null;
+      requestAnimationFrame(() => messagesEndRef.current?.scrollIntoView());
+    });
+  }, [isOpen, loadEarlier]);
+
+  useLayoutEffect(() => {
+    if (prependAnchor.current !== null && scrollAreaRef.current) {
+      const el = scrollAreaRef.current;
+      el.scrollTop += el.scrollHeight - prependAnchor.current;
+      prependAnchor.current = null;
+      return;
+    }
     scrollToBottom();
   }, [messages, scrollToBottom]);
 
@@ -218,6 +345,7 @@ export default function ChatWidget() {
     };
 
     setMessages(prev => [...prev, userMsg, loadingMsg]);
+    saveMessage(userMsg);
     setInput('');
     setIsLoading(true);
     setShowSuggestions(false);
@@ -249,21 +377,18 @@ export default function ChatWidget() {
         throw new Error(data.error || 'Failed to get response');
       }
 
-      setMessages(prev =>
-        prev.map(m =>
-          m.id === loadingMsg.id
-            ? {
-                ...m,
-                content: data.reply,
-                isLoading: false,
-                report: data.report || undefined,
-                pendingAction: data.pending_action || undefined,
-                actionState: data.pending_action ? 'pending' : undefined,
-                changeRequest: data.change_request || undefined,
-              }
-            : m
-        )
-      );
+      const replyMsg: ChatMessage = {
+        ...loadingMsg,
+        content: data.reply,
+        timestamp: new Date(),
+        isLoading: false,
+        report: data.report || undefined,
+        pendingAction: data.pending_action || undefined,
+        actionState: data.pending_action ? 'pending' : undefined,
+        changeRequest: data.change_request || undefined,
+      };
+      setMessages(prev => prev.map(m => (m.id === loadingMsg.id ? replyMsg : m)));
+      saveMessage(replyMsg);
 
       if (voiceEnabled && data.reply) {
         speakText(data.reply);
@@ -307,11 +432,12 @@ export default function ChatWidget() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not complete the action');
 
-      setMessages(prev => prev.map(m => (m.id === msgId
-        ? { ...m, actionState: 'done', actionResult: data.result?.ticket_number
-            ? `${data.reply} (${data.result.ticket_number})`
-            : data.reply || 'Done.' }
-        : m)));
+      updateAndSave(msgId, {
+        actionState: 'done',
+        actionResult: data.result?.ticket_number
+          ? `${data.reply} (${data.result.ticket_number})`
+          : data.reply || 'Done.',
+      });
     } catch (err: any) {
       setMessages(prev => prev.map(m => (m.id === msgId
         ? { ...m, actionState: 'pending', actionResult: `Failed: ${err.message}` }
@@ -319,10 +445,19 @@ export default function ChatWidget() {
     }
   };
 
+  // Record an approval outcome in the saved history too, so tomorrow's view
+  // does not offer to approve something that was already done or discarded.
+  const updateAndSave = (msgId: string, patch: Partial<ChatMessage>) => {
+    setMessages(prev => prev.map(m => {
+      if (m.id !== msgId) return m;
+      const next = { ...m, ...patch };
+      saveMessage(next);
+      return next;
+    }));
+  };
+
   const discardAction = (msgId: string) => {
-    setMessages(prev => prev.map(m => (m.id === msgId
-      ? { ...m, actionState: 'discarded', actionResult: 'Discarded. Nothing was changed.' }
-      : m)));
+    updateAndSave(msgId, { actionState: 'discarded', actionResult: 'Discarded. Nothing was changed.' });
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
@@ -393,6 +528,11 @@ export default function ChatWidget() {
   };
 
   const clearChat = () => {
+    // Starts a fresh conversation; the saved history stays and can be brought
+    // back with "Show earlier messages".
+    const hadMessages = messages.length > 0 || hasMoreHistory;
+    historyCursor.current = new Date().toISOString();
+    setHasMoreHistory(hadMessages);
     setMessages([]);
     setShowSuggestions(true);
     speechSynthesis.cancel();
@@ -464,7 +604,7 @@ export default function ChatWidget() {
           <button
             onClick={clearChat}
             className="p-2 rounded-full text-gray-400 hover:text-gray-600 hover:bg-gray-200/60 transition-colors"
-            title="Clear chat"
+            title="New chat (earlier messages stay saved)"
           >
             <RotateCcw size={15} />
           </button>
@@ -489,8 +629,21 @@ export default function ChatWidget() {
       </div>
 
       {/* Messages area */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-        {messages.length === 0 && showSuggestions && (
+      <div ref={scrollAreaRef} className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+        {(hasMoreHistory || loadingHistory) && (
+          <div className="flex justify-center">
+            <button
+              onClick={loadEarlier}
+              disabled={loadingHistory}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-gray-200 rounded-full text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-60 transition-colors shadow-sm"
+            >
+              {loadingHistory ? <Loader2 size={12} className="animate-spin" /> : <History size={12} />}
+              {loadingHistory ? 'Loading…' : 'Show earlier messages'}
+            </button>
+          </div>
+        )}
+
+        {messages.length === 0 && showSuggestions && !loadingHistory && (
           <div className="flex flex-col h-full justify-between">
             <div className="flex-1 flex items-center justify-center">
               <h2 className="text-2xl font-semibold text-gray-800 text-center px-4">
@@ -512,9 +665,16 @@ export default function ChatWidget() {
           </div>
         )}
 
-        {messages.map((msg) => (
+        {messages.map((msg, i) => (
+          <div key={msg.id}>
+          {(i === 0 || msg.timestamp.toDateString() !== messages[i - 1].timestamp.toDateString()) && (
+            <div className="flex items-center gap-2 mb-4">
+              <div className="flex-1 h-px bg-gray-200" />
+              <span className="text-[11px] font-medium text-gray-400">{dayLabel(msg.timestamp)}</span>
+              <div className="flex-1 h-px bg-gray-200" />
+            </div>
+          )}
           <div
-            key={msg.id}
             className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
           >
             <div
@@ -623,6 +783,7 @@ export default function ChatWidget() {
                 </>
               )}
             </div>
+          </div>
           </div>
         ))}
 
