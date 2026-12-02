@@ -502,33 +502,14 @@ export default function Customers({ onBack }: CustomersProps) {
     }
   };
 
-  // Bulk-load each customer's most recent payment (Payment/Prepayment). One
-  // paginated RPC for the whole org — RLS scopes it. Powers the Last Payment column.
-  const loadLastPayments = async () => {
-    try {
-      const PAGE = 1000;
-      const map = new Map<string, { date: string; amount: number }>();
-      for (let from = 0; ; from += PAGE) {
-        const { data, error } = await supabase
-          .rpc('get_last_payments_by_customer')
-          .range(from, from + PAGE - 1);
-        if (error) throw error;
-        const batch = data || [];
-        batch.forEach((r: any) => {
-          if (r.customer_id) map.set(String(r.customer_id), { date: r.last_payment_date, amount: Number(r.last_payment_amount) || 0 });
-        });
-        if (batch.length < PAGE) break;
-      }
-      setLastPayments(map);
-    } catch (e) {
-      console.error('Error loading last payments:', e);
-    }
-  };
-  // Load once on mount (skip if the page cache already carried the map back).
-  useEffect(() => {
-    if (lastPayments.size === 0) loadLastPayments();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Last Payment (each customer's most recent Payment/Prepayment) is precomputed
+  // server-side in cached_customer_balances.last_payment_date/last_payment_amount
+  // (refreshed every 5 min by the refresh-customer-stats cron) and loaded with the
+  // rest of the customer rows in loadCustomersBatched — no separate per-load call.
+  // We no longer invoke get_last_payments_by_customer() here: that ad-hoc RPC did
+  // an un-indexed DISTINCT ON scan over the whole acumatica_payments table and was
+  // re-run in full once per 1000-row page, so it crossed the statement timeout and
+  // returned 500s (incident #18017).
 
   const mapCustomerRow = (item: any) => ({
     id: item.customer_id || item.id,
@@ -571,6 +552,8 @@ export default function Customers({ onBack }: CustomersProps) {
       // Paginate past PostgREST's ~1000-row response cap so ALL customers load.
       const PAGE = 1000;
       let merged: Customer[] = [];
+      // Build the Last Payment map from the same cached rows (cheap: no extra RPC).
+      const lpMap = new Map<string, { date: string; amount: number }>();
       for (let from = 0; ; from += PAGE) {
         const { data, error } = await supabase
           .from('cached_customer_balances')
@@ -580,12 +563,18 @@ export default function Customers({ onBack }: CustomersProps) {
           .range(from, from + PAGE - 1);
         if (error) throw error;
         const batch = data || [];
+        batch.forEach((item: any) => {
+          if (item.customer_id && item.last_payment_date) {
+            lpMap.set(String(item.customer_id), { date: item.last_payment_date, amount: Number(item.last_payment_amount) || 0 });
+          }
+        });
         merged = merged.concat(batch.map(item => mapCustomerRow(item)));
         if (batch.length < PAGE) break;
       }
       setLoadedCount(merged.length);
       setGrandTotalCustomers(merged.length);
       setAllCustomers(merged);
+      setLastPayments(lpMap);
     } catch (error) {
       console.error('Error loading customers:', error);
     } finally {
