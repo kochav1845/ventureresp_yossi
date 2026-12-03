@@ -20,6 +20,7 @@ import {
 } from '../lib/invoiceFilters';
 import CustomerTimelineChart from './CustomerTimelineChart';
 import CustomerAIChat from './CustomerAIChat';
+import { linkClickProps } from '../lib/linkClick';
 
 interface CustomerDetailViewProps {
   customerId: string;
@@ -131,6 +132,8 @@ export default function CustomerDetailView({ customerId, onBack }: CustomerDetai
   };
   const [searchParams] = useSearchParams();
   const handleBack = onBack || (() => rawNavigate(-1));
+  // Full in-app path with the org slug, for links that can also open in a new tab.
+  const orgPath = (path: string) => (orgSlug ? `/${orgSlug}${path}` : path);
   const { getCachedState, setCachedState } = usePageCache(`customer-detail-${customerId}`);
   const cachedDetail = useRef(getCachedState());
   const cd = cachedDetail.current;
@@ -785,10 +788,6 @@ export default function CustomerDetailView({ customerId, onBack }: CustomerDetai
     setAdvancedFilters(newFilters);
   };
 
-  const handleTicketClick = (ticketId: string, isClosed?: boolean) => {
-    navigate(`/ticket/${ticketId}`);
-  };
-
   /**
    * Turn whatever the Advanced Filters are currently showing into a ticket.
    * The list on screen is lazy-loaded 50 at a time, so re-query the server for
@@ -1158,7 +1157,7 @@ export default function CustomerDetailView({ customerId, onBack }: CustomerDetai
                       : `${activeTickets.length} active${closedTickets.length ? ` · ${closedTickets.length} closed` : ''}`}
                 </p>
                 <button
-                  onClick={() => navigate(`/collection-ticketing?customerId=${customerId}`)}
+                  {...linkClickProps(orgPath(`/collection-ticketing?customerId=${customerId}`), rawNavigate)}
                   className="text-[11px] font-medium text-teal-700 hover:text-teal-900"
                   title="Open the Ticketing System for this customer"
                 >
@@ -1178,7 +1177,7 @@ export default function CustomerDetailView({ customerId, onBack }: CustomerDetai
                   {(showAllTickets ? tickets : activeTickets.slice(0, 3)).map(ticket => (
                     <div
                       key={ticket.id}
-                      onClick={() => handleTicketClick(ticket.id, ticket.status === 'closed')}
+                      {...linkClickProps(orgPath(`/ticket/${ticket.id}`), rawNavigate)}
                       className={`flex items-center gap-2 p-2 rounded-lg hover:bg-gray-50 cursor-pointer transition-colors ${
                         ticket.status === 'closed' ? 'opacity-60' : ''
                       }`}
@@ -1417,7 +1416,7 @@ export default function CustomerDetailView({ customerId, onBack }: CustomerDetai
                               <td className="px-4 py-2.5 text-right">
                                 <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                                   <button
-                                    onClick={() => navigate(`/collection-ticketing?customerId=${customerId}&invoiceRef=${invoice.reference_number}`)}
+                                    {...linkClickProps(orgPath(`/collection-ticketing?customerId=${customerId}&invoiceRef=${invoice.reference_number}`), rawNavigate)}
                                     className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-colors"
                                     title="Create ticket"
                                   >

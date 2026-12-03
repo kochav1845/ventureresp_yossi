@@ -10,6 +10,7 @@ import ManualBadge from './ManualBadge';
 import AddCustomerModal from './ManualEntry/AddCustomerModal';
 import PageHelp, { HelpSection } from './PageHelp';
 import * as XLSX from 'xlsx';
+import { linkClickProps } from '../lib/linkClick';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip as RTooltip, Cell, PieChart, Pie } from 'recharts';
 
 type Customer = {
@@ -1333,20 +1334,14 @@ export default function Customers({ onBack }: CustomersProps) {
                             <div>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-sm text-gray-900 font-semibold cursor-pointer hover:text-blue-600 transition-colors"
-                                  title="Open this customer in a new tab"
-                                  onClick={() => {
-                                    const cid = customer.customer_id || customer.id;
-                                    if (cid) window.open(buildCustomerUrl(cid), '_blank', 'noopener,noreferrer');
-                                  }}>{customer.name}</span>
+                                  title="Open this customer (middle-click for a new tab)"
+                                  {...linkClickProps(buildCustomerUrl(customer.customer_id || customer.id), rawNavigate)}>{customer.name}</span>
                                 <ManualBadge source={customer.source} size="sm" />
                                 {(() => {
                                   const tc = customersWithOpenTickets.get(customer.id) || 0;
                                   return (
-                                    <button onClick={() => {
-                                        const prefix = orgSlug ? `/${orgSlug}` : '';
-                                        window.open(`${prefix}/collection-ticketing?customerId=${customer.id}`, '_blank', 'noopener,noreferrer');
-                                      }}
-                                      title={tc > 0 ? `${tc} open ticket(s) -- click to view / add (opens in a new tab)` : 'Add a ticket for this customer (opens in a new tab)'}
+                                    <button {...linkClickProps(`${orgSlug ? `/${orgSlug}` : ''}/collection-ticketing?customerId=${customer.id}`, rawNavigate)}
+                                      title={tc > 0 ? `${tc} open ticket(s) -- click to view / add (middle-click for a new tab)` : 'Add a ticket for this customer (middle-click for a new tab)'}
                                       className={`flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] transition-colors border ${
                                         tc > 0
                                           ? 'bg-red-100 border-red-200 hover:bg-red-200 text-red-700'
