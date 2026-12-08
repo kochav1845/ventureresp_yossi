@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { aiChat } from "../_shared/brain.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
 const corsHeaders = {
@@ -1137,7 +1138,6 @@ Deno.serve(async (req: Request) => {
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const openaiKey = Deno.env.get("OPENAI_API_KEY");
 
-    if (!openaiKey) return errorResponse("OpenAI API key not configured", 500);
 
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) return errorResponse("Authorization required", 401);
@@ -1313,14 +1313,10 @@ TICKETS — you can fully manage collection tickets:
     }
     messages.push({ role: "user", content: message });
 
-    let response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${openaiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "gpt-4o", messages, tools, tool_choice: "auto", temperature: 0.3, max_tokens: 4096 }),
-    });
+    let response = await aiChat("ai-chat-assistant", { model: "gpt-4o", messages, tools, tool_choice: "auto", temperature: 0.3, max_tokens: 4096 }, openaiKey);
 
     let result = await response.json();
-    if (result.error) return errorResponse(`OpenAI error: ${result.error.message}`, 500);
+    if (result.error) return errorResponse(result.error.message, 500);
 
     let assistantMessage = result.choices?.[0]?.message;
     let rounds = 0;
@@ -1359,14 +1355,10 @@ TICKETS — you can fully manage collection tickets:
 
       messages.push(...toolResults);
 
-      response = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${openaiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "gpt-4o", messages, tools, tool_choice: "auto", temperature: 0.3, max_tokens: 4096 }),
-      });
+      response = await aiChat("ai-chat-assistant", { model: "gpt-4o", messages, tools, tool_choice: "auto", temperature: 0.3, max_tokens: 4096 }, openaiKey);
 
       result = await response.json();
-      if (result.error) return errorResponse(`OpenAI error: ${result.error.message}`, 500);
+      if (result.error) return errorResponse(result.error.message, 500);
       assistantMessage = result.choices?.[0]?.message;
     }
 

@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { aiChat } from "../_shared/brain.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
 const corsHeaders = {
@@ -72,13 +73,7 @@ Body: ${email.body}
 
 Return strictly valid JSON with the shape: {"matches": boolean, "reasoning": string}.`;
 
-  const resp = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${openaiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
+  const resp = await aiChat("process-email-for-reminders", {
       model: rule.gpt_model || "gpt-4o-mini",
       messages: [
         {
@@ -90,8 +85,7 @@ Return strictly valid JSON with the shape: {"matches": boolean, "reasoning": str
       ],
       temperature: 0.2,
       max_tokens: 300,
-    }),
-  });
+    }, openaiKey);
 
   if (!resp.ok) {
     throw new Error(`OpenAI error ${resp.status}`);
@@ -150,10 +144,6 @@ Deno.serve(async (req: Request) => {
           .eq("id", item.inbound_email_id)
           .maybeSingle();
         if (emailErr || !email) throw new Error("Email not found");
-
-        if (!openaiKey) {
-          throw new Error("OPENAI_API_KEY not configured");
-        }
 
         const evalResult = await evaluateGptRule(rule as Rule, email as InboundEmail, openaiKey);
 

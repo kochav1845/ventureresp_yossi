@@ -1,4 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import { aiChat } from "../_shared/brain.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.57.4";
 
 const corsHeaders = {
@@ -42,13 +43,7 @@ Return a JSON object with:
 }`;
 
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${openaiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    const response = await aiChat("email-receiver", {
         model: "gpt-4",
         messages: [
           {
@@ -62,8 +57,7 @@ Return a JSON object with:
         ],
         temperature: 0.3,
         max_tokens: 500,
-      }),
-    });
+      }, openaiKey);
 
     if (!response.ok) {
       throw new Error(`OpenAI API error: ${response.status}`);
