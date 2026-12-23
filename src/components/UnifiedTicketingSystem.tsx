@@ -165,6 +165,12 @@ export default function UnifiedTicketingSystem({
   const [searchTerm, setSearchTerm] = useState('');
   const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
   const [loadingCustomers, setLoadingCustomers] = useState(false);
+  // Synchronous in-flight guard for loadCustomers. A useState flag is not enough:
+  // two effects (the 'create'-tab effect and the deep-link effect) can both call
+  // loadCustomers() in the same render batch, before setLoadingCustomers(true) has
+  // committed, so both would read loadingCustomers === false and fire. A ref flips
+  // immediately, so only the first call runs the paginated RPC loop.
+  const loadingCustomersRef = useRef(false);
   const [pendingInvoiceRef, setPendingInvoiceRef] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -907,6 +913,12 @@ export default function UnifiedTicketingSystem({
   };
 
   const loadCustomers = async () => {
+    // Collapse concurrent calls into one: the full picker list is the same
+    // regardless of which effect asked for it, and two overlapping paginated
+    // get_customers_for_picker loops contend at the DB and hit the statement
+    // timeout (the 500s this guard fixes).
+    if (loadingCustomersRef.current) return;
+    loadingCustomersRef.current = true;
     setLoadingCustomers(true);
     try {
       const allCustomers: any[] = [];
@@ -945,6 +957,7 @@ export default function UnifiedTicketingSystem({
       console.error('Error loading customers:', error);
       setCustomers([]);
     } finally {
+      loadingCustomersRef.current = false;
       setLoadingCustomers(false);
     }
   };
